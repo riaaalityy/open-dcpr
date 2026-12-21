@@ -1,0 +1,11 @@
+/history/
+*.jsonl
+*.tmp
+*.log
+.env*
+/Open DCPR History.html
+/turn*.json
+/.codex/
+/.claude/
+/.gemini/
+/.opencode/

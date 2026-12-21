@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Open DCPR | Conversation history</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#182f34;--sea:#11655d;--gray:#55686c;--line:#dce4df}
+body{margin:0;font:15px/1.55 system-ui,sans-serif;color:var(--ink);background:#f6f7f3}
+header,.bar,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{background:var(--ink);color:white;padding:18px 4vw}
+.brand{font-weight:700;letter-spacing:-.5px;font-size:21px;margin-right:auto}
+.brand span{color:#a0deca}
+button,.pick,input{font:inherit;border:1px solid var(--line);border-radius:9px;padding:9px 14px;background:white;color:var(--ink);cursor:pointer}
+header button,.pick{font-size:14px;background:transparent;color:white;border-color:#70908c}
+header button:hover,.pick:hover{background:#345257}
+main{max-width:1410px;margin:auto;padding:28px 4vw}
+h1,h2{font:normal clamp(26px,3vw,39px)/1.2 Georgia,serif;margin:0}
+h2{font-size:28px;margin-bottom:10px}
+.bar{justify-content:space-between;margin-bottom:20px}
+small,#status,#count{font-size:13px;color:var(--gray)}
+.layout{display:grid;grid-template-columns:minmax(270px,32%) 1fr;background:white;border:1px solid var(--line);border-radius:16px;overflow:hidden;height:calc(100dvh - 210px);min-height:410px}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.search{padding:18px;border-bottom:1px solid var(--line)}
+input{cursor:text;width:100%;margin-bottom:9px;background:#f7f9f8}
+#list,article{overflow:auto;overflow-wrap:anywhere}
+#list button{width:100%;text-align:left;padding:16px 20px;border:0;border-bottom:1px solid var(--line);border-radius:0;display:grid;gap:5px}
+#list button:hover{background:#f3f8f7}
+#list button[aria-pressed=true]{background:#e3f3ed;box-shadow:inset 4px 0 var(--sea)}
+.preview{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list button>*{min-width:0}
+article{padding:clamp(20px,4vw,52px)}
+section{padding:24px 0;border-top:1px solid var(--line);margin-top:20px}
+.question{font-weight:600;font-size:17px;white-space:pre-wrap;margin:12px 0}
+.answer{white-space:pre-wrap;line-height:1.75}
+.sources{background:#f3f6f4;border-radius:9px;padding:14px;white-space:pre-wrap;color:#395953;font-size:14px}
+mark{background:#ffe29a}
+.empty{max-width:510px;margin:8vh auto;color:var(--gray)}
+.eyebrow{color:var(--sea);letter-spacing:1.7px;font-size:12px;font-weight:700;margin-bottom:15px}
+@media(max-width:750px){.layout{display:block;height:auto}aside{border-right:0;border-bottom:1px solid var(--line)}#list{max-height:205px}article{min-height:320px}.brand{width:100%}}
+</style>
+<header><div class="brand">Open <span>DCPR</span></div><button id="live">Local history</button><button id="open">Open JSONL</button><input type="file" id="file" accept=".jsonl,.ndjson" hidden></header>
+<main><div class="bar"><h1>Conversation history</h1><span id="status" role="status">Looking for local history...</span></div>
+<div class="layout"><aside><div class="search"><input id="q" type="search" placeholder="Search questions, answers, sources" aria-label="Search all conversations"><div id="count"></div></div><div id="list"></div></aside><article id="detail"></article></div></main>
+<script>
+'use strict';
+const feed="./history/feed.js";
+const $=id=>document.getElementById(id);
+let data=[],active='',imported=false,version=null,busy=false;
+function node(parent,tag,text,cls=''){
+ const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;
+}
+function show(parent,tag,value,cls){
+ const el=node(parent,tag,'',cls), query=$('q').value.trim();
+ if(!query){el.textContent=value;return el}
+ const escaped=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+ const re=new RegExp(escaped,'giu');
+ let offset=0;
+ for(const match of value.matchAll(re)){
+  el.append(value.slice(offset,match.index));node(el,'mark',match[0]);offset=match.index+match[0].length;
+ }
+ el.append(value.slice(offset));return el;
+}
+function date(row){return row.time&&!isNaN(Date.parse(row.time))?new Date(row.time).toLocaleString():''}
+function render(reset=false){
+ const q=$('q').value.trim().toLowerCase(),groups=new Map();
+ for(const row of data){
+  if(!groups.has(row.conversation))groups.set(row.conversation,[]);
+  groups.get(row.conversation).push(row);
+ }
+ const hits=[...groups.values()].map(rows=>rows.filter(r=>[r.title,r.question,r.answer,r.provider,...r.sources,date(r)].join(' ').toLowerCase().includes(q))).filter(rows=>rows.length).sort((a,b)=>data.indexOf(b.at(-1))-data.indexOf(a.at(-1)));
+ const list=$('list'), detail=$('detail'),previous=detail.scrollTop,scroll=list.scrollTop;
+ list.replaceChildren();detail.replaceChildren();
+ $('count').textContent=hits.length+' conversations / '+hits.reduce((n,h)=>n+h.length,0)+' turns';
+ if(!hits.length){
+   const box=node(detail,'div','','empty');
+   node(box,'div','OPEN DCPR   /   LOCAL ARCHIVE','eyebrow');
+   node(box,'h2',q?'No matching conversations':'Your reading space');
+   node(box,'p',q?'Try another word, clause or source.':'Ask your AI assistant a DCPR question in your Open DCPR workspace. Saved answers will appear here automatically. You can also open a local JSONL file.');
+   return;
+ }
+ if(!hits.some(h=>h[0].conversation===active))active=hits[0][0].conversation;
+ for(const rows of hits){
+   const last=rows.at(-1),selected=last.conversation===active;
+   const b=node(list,'button','');b.setAttribute('aria-pressed',String(selected));
+   show(b,'strong',last.title);show(b,'div',last.question||last.answer,'preview');
+   node(b,'small',[last.provider,date(last)].filter(Boolean).join(' / '));
+   b.onclick=()=>{active=last.conversation;render(true)};
+   if(!selected)continue;
+   show(detail,'h2',last.title);
+   if(q){const all=node(detail,'button','Show full conversation');all.onclick=()=>{$('q').value='';render(true)}}
+   for(const r of rows){
+     const s=node(detail,'section','');
+     show(s,'small',[r.provider,date(r)].filter(Boolean).join(' / '));
+     show(s,'div',r.question,'question');show(s,'div',r.answer,'answer');
+     if(r.sources.length)show(s,'p','Sources\n'+r.sources.join('\n'),'sources');
+   }
+ }
+ detail.scrollTop=reset?0:previous;list.scrollTop=scroll;
+}
+function receive(rows){
+ if(imported)return;
+ $('status').textContent='Local history / Auto-refresh on';
+ const key=JSON.stringify(rows);
+ if(version===key)return;
+ version=key;data=rows;render();
+}
+function load(){
+ if(imported||busy)return;
+ busy=true;const script=document.createElement('script');
+ script.src=feed+'?t='+Date.now();
+ script.onload=()=>{busy=false;script.remove()};
+ script.onerror=()=>{script.onload();if(!imported)$('status').textContent='History unavailable. Open JSONL or check setup.'};
+ document.head.append(script);
+}
+$('live').onclick=()=>{imported=false;version=null;data=[];active='';$('q').value='';render();load()};
+$('q').oninput=()=>render(true);
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;e.target.value='';
+ try{
+  const rows=[];let skipped=0;
+  for(const line of (await f.text()).split(/\r?\n/)){
+   if(!line.trim())continue;
+   try{
+    const r=JSON.parse(line),m=r.message||r.payload||r,role=m.role||r.role;
+    const text=Array.isArray(m.content)?m.content.map(x=>x.text||'').join('\n'):m.content||m.text||'';
+    const question=r.question||(role==='user'?text:''),answer=r.answer||(role==='assistant'?text:'');
+    if(typeof question!=='string'||typeof answer!=='string'||!(question||answer))throw Error();
+    rows.push({conversation:String(r.conversation||r.sessionId||r.conversation_id||f.name),title:String(r.title||f.name),provider:String(r.provider||role||''),time:String(r.time||r.timestamp||''),question,answer,sources:Array.isArray(r.sources)?r.sources.map(String):[]});
+   }catch{skipped++}
+  }
+  if(!rows.length)throw Error();
+  imported=true;data=rows;active='';$('q').value='';render(true);
+  $('status').textContent=f.name+' / Read only / '+skipped+' lines skipped';
+ }catch{$('status').textContent='No readable turns found. The previous view is unchanged.'}
+};
+render();load();setInterval(()=>{if(!document.hidden)load()},4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+</script></html>
